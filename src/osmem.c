@@ -11,7 +11,7 @@
 #define PREALLOC_SIZE 0x20000
 
 struct block_meta *heap_start = NULL;
-size_t global_threshold = 128 * 1024;
+static size_t global_threshold = 128 * 1024;
 
 static size_t align(size_t size) {
     return ((size + ALIGNMENT - 1) / ALIGNMENT) * ALIGNMENT;
@@ -140,6 +140,24 @@ void *os_malloc(size_t size) {
 
     struct block_meta *block = find_fit(aligned_size);
 
+    if (block != NULL) {
+        if (block->size > align(size) + sizeof(struct block_meta)){
+            split_block(block, aligned_size);
+        }
+        block->status = STATUS_ALLOC;
+        return (void *)(block + 1);
+    }
+
+    if (aligned_size + sizeof(struct block_meta) >= global_threshold) {
+        block = mmap(NULL, aligned_size + sizeof(struct block_meta)
+        , PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        block->size = aligned_size;
+        block->status = STATUS_MAPPED;
+        block->prev = NULL;
+        block->next = NULL;
+        return (void *)(block + 1);
+    }
+
     if (heap_start == NULL) {
        initialize_heap();
     }
@@ -167,6 +185,10 @@ void *os_malloc(size_t size) {
 
     block = add_block(aligned_size);
 
+    if (block == NULL) {
+        return NULL;
+    }
+
     return (void *)(block + 1);
 }
 
@@ -189,7 +211,13 @@ void os_free(void *ptr) {
 }
 
 void *os_calloc(size_t nmemb, size_t size) {
-   return NULL;
+    if (nmemb == 0 || size == 0) {
+        return NULL;
+    }
+    size_t total = nmemb * size;
+    void *block = os_malloc(total);
+    memset(block, 0, total);
+    return block;
 }
 
 void *os_realloc(void *ptr, size_t size) {
