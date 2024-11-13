@@ -3,18 +3,28 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdbool.h>
 #include "osmem.h"
 #include "block_meta.h"
 
 #define META_BLOCK_SIZE align(sizeof(struct block_meta))
 #define ALIGNMENT 8
 #define PREALLOC_SIZE 0x20000
+#define PAGE_SIZE (4 * 1024)
+#define USE_PREALLOCATE 0
 
 struct block_meta *heap_start = NULL;
 static size_t global_threshold = 128 * 1024;
 
 static size_t align(size_t size) {
     return ((size + ALIGNMENT - 1) / ALIGNMENT) * ALIGNMENT;
+}
+
+bool is_heap_empty(){
+    if(heap_start == NULL) {
+        return true;
+    }
+    return false;
 }
 
 void coalesce(struct block_meta *current) {
@@ -68,36 +78,21 @@ struct block_meta *get_last_block() {
 struct block_meta *add_block(size_t size) {
     struct block_meta *new_block;
 
-    if (size >= global_threshold) {
-        new_block = mmap(NULL, align(size) + sizeof(struct block_meta),
-                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (new_block == MAP_FAILED) {
-            return NULL;
-        }
-        new_block->status = STATUS_MAPPED;
-        new_block->size = size;
-        new_block->prev = NULL;
-        new_block->next = NULL;
-    } else {
-        new_block = sbrk(size + sizeof(struct block_meta));
-        if (new_block == (void *)-1) {
-            return NULL;
-        }
-        new_block->status = STATUS_ALLOC;
-        new_block->size = size;
-        new_block->prev = NULL;
-        new_block->next = NULL;
-
-        if (heap_start == NULL) {
-            heap_start = new_block;
-        } else {
-            struct block_meta *last = get_last_block();
-            last->next = new_block;
-            new_block->prev = last;
-            last = new_block;
-        }
+    new_block = sbrk(size + sizeof(struct block_meta));
+    if (new_block == (void *)-1) {
+        return NULL;
     }
+    new_block->status = STATUS_ALLOC;
+    new_block->size = size;        
 
+    if (is_heap_empty()) {
+        heap_start = new_block;
+    } else {
+        struct block_meta *last = get_last_block();
+        last->next = new_block;
+        new_block->prev = last;
+        last = new_block;
+    }
     return new_block;
 }
 
@@ -119,13 +114,15 @@ void split_block(struct block_meta *block, size_t size) {
 }
 
 void initialize_heap() {
-    void *prealloc = sbrk(PREALLOC_SIZE);
-    if (prealloc != (void *)-1) {
-        heap_start = (struct block_meta *)prealloc;
-        heap_start->size = PREALLOC_SIZE - sizeof(struct block_meta);
-        heap_start->status = STATUS_FREE;
-        heap_start->prev = NULL;
-        heap_start->next = NULL;
+    if(is_heap_empty()){
+        void *prealloc = sbrk(PREALLOC_SIZE);
+        if (prealloc != (void *)-1) {
+            heap_start = (struct block_meta *)prealloc;
+            heap_start->size = PREALLOC_SIZE - sizeof(struct block_meta);
+            heap_start->status = STATUS_FREE;
+            heap_start->prev = NULL;
+            heap_start->next = NULL;
+        }
     }
 }
 
@@ -157,11 +154,7 @@ void *os_malloc(size_t size) {
         block->next = NULL;
         return (void *)(block + 1);
     }
-
-    if (heap_start == NULL) {
-       initialize_heap();
-    }
-
+    initialize_heap();
     block = find_fit(aligned_size);
     if (block != NULL) {
         if (block->size > align(size) + sizeof(struct block_meta)){
@@ -201,9 +194,6 @@ void os_free(void *ptr) {
 
     if (block->status == STATUS_MAPPED) {
         int ret = munmap(block, block->size + sizeof(struct block_meta));
-        if (ret == -1) {
-            return;
-        }
     } else if (block->status == STATUS_ALLOC) {
         block->status = STATUS_FREE;
         coalesce(block);
@@ -214,12 +204,98 @@ void *os_calloc(size_t nmemb, size_t size) {
     if (nmemb == 0 || size == 0) {
         return NULL;
     }
-    size_t total = nmemb * size;
-    void *block = os_malloc(total);
-    memset(block, 0, total);
+
+    size_t total_size = nmemb * size;
+    void *ptr = os_malloc(total_size);
+    if (ptr == NULL) {
+        return NULL;
+    }
+
+    memset(ptr, 0, total_size);
+    return ptr;
+}
+
+struct block_meta *extend_last(struct block_meta *block, size_t aligned_size){
+    size_t size = aligned_size - block->size;
+    if (sbrk(size) != (void *)-1){
+        block->size += size;
+    }
     return block;
 }
 
-void *os_realloc(void *ptr, size_t size) {
+struct block_meta *coalesce_block(struct block_meta *block, size_t aligned_size) {
+    struct block_meta *current_block = block;
+
+     if (current_block == get_last_block()) {
+        current_block = extend_last(current_block, aligned_size);
+        return current_block;
+    }
+
+    while (current_block->next != NULL && current_block->next->status == STATUS_FREE) {
+        current_block->size += sizeof(struct block_meta) + current_block->next->size;
+        current_block->next = current_block->next->next;
+        if (current_block->next != NULL) {
+            current_block->next->prev = current_block;
+        }
+        if (current_block->size > aligned_size) {
+            split_block(current_block, aligned_size);
+            return current_block;
+        }else if(current_block->size == aligned_size){
+            return current_block;
+        }
+    }
+
     return NULL;
+}
+
+void *realloc_block(void *ptr, struct block_meta *block, size_t size) {
+    void *new_ptr = os_malloc(size);
+    if (new_ptr == NULL) {
+        return NULL;
+    }
+    size_t copy_size;
+    if (block->size >= size) {
+        copy_size = size;
+    } else {
+        copy_size = block->size;
+    }
+    char *src = (char *)ptr;
+    char *dest = (char *)new_ptr;
+    for (size_t i = 0; i < copy_size; i++) {
+        dest[i] = src[i];
+    }
+    os_free(ptr);
+    return new_ptr;
+}
+
+void *os_realloc(void *ptr, size_t size) {
+    if (ptr == NULL) {
+        return os_malloc(size);
+    } else if (size == 0) {
+        os_free(ptr);
+        return NULL;
+    } else {
+    
+    struct block_meta *block = (struct block_meta *)((char *)ptr - META_BLOCK_SIZE);
+    if (block->status == STATUS_FREE) {
+        return NULL;
+    }
+
+    coalesce(heap_start);
+
+    size_t aligned_size = align(size);
+
+    if (block->size >= aligned_size) {
+        split_block(block, aligned_size);
+        return ptr;
+    } else if (block->status == STATUS_MAPPED || aligned_size >= global_threshold) {
+        return realloc_block(ptr, block, size);
+    } else {
+        struct block_meta *block_expanded = coalesce_block(block, aligned_size);
+        if (block_expanded != NULL) {
+            return ptr;
+        }
+        return realloc_block(ptr, block, size);
+    }
+    }
 }
