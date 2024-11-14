@@ -10,7 +10,6 @@
 #define META_BLOCK_SIZE align(sizeof(struct block_meta))
 #define ALIGNMENT 8
 #define PREALLOC_SIZE 0x20000
-#define PAGE_SIZE (4 * 1024)
 #define USE_PREALLOCATE 0
 
 struct block_meta *heap_start = NULL;
@@ -21,7 +20,7 @@ static size_t align(size_t size) {
 }
 
 bool is_heap_empty(){
-    if(heap_start == NULL) {
+    if (heap_start == NULL) {
         return true;
     }
     return false;
@@ -83,7 +82,7 @@ struct block_meta *add_block(size_t size) {
         return NULL;
     }
     new_block->status = STATUS_ALLOC;
-    new_block->size = size;        
+    new_block->size = size;
 
     if (is_heap_empty()) {
         heap_start = new_block;
@@ -114,7 +113,7 @@ void split_block(struct block_meta *block, size_t size) {
 }
 
 void initialize_heap() {
-    if(is_heap_empty()){
+    if (is_heap_empty()) {
         void *prealloc = sbrk(PREALLOC_SIZE);
         if (prealloc != (void *)-1) {
             heap_start = (struct block_meta *)prealloc;
@@ -240,7 +239,7 @@ struct block_meta *coalesce_block(struct block_meta *block, size_t aligned_size)
         if (current_block->size > aligned_size) {
             split_block(current_block, aligned_size);
             return current_block;
-        }else if(current_block->size == aligned_size){
+        } else if (current_block->size == aligned_size) {
             return current_block;
         }
     }
@@ -275,7 +274,6 @@ void *os_realloc(void *ptr, size_t size) {
         os_free(ptr);
         return NULL;
     } else {
-    
     struct block_meta *block = (struct block_meta *)((char *)ptr - META_BLOCK_SIZE);
     if (block->status == STATUS_FREE) {
         return NULL;
@@ -285,17 +283,17 @@ void *os_realloc(void *ptr, size_t size) {
 
     size_t aligned_size = align(size);
 
-    if (block->size >= aligned_size) {
+    if (aligned_size >= global_threshold || block->status == STATUS_MAPPED) {
+        return realloc_block(ptr, block, size);
+    } else if (block->size >= aligned_size) {
         split_block(block, aligned_size);
         return ptr;
-    } else if (block->status == STATUS_MAPPED || aligned_size >= global_threshold) {
-        return realloc_block(ptr, block, size);
     } else {
-        struct block_meta *block_expanded = coalesce_block(block, aligned_size);
-        if (block_expanded != NULL) {
-            return ptr;
-        }
-        return realloc_block(ptr, block, size);
+    struct block_meta *block_expanded = coalesce_block(block, aligned_size);
+    if (block_expanded != NULL) {
+        return ptr;
+    }
+    return realloc_block(ptr, block, size);
     }
     }
 }
