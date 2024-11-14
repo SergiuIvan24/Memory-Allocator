@@ -122,6 +122,7 @@ void initialize_heap(void)
 {
 	if (is_heap_empty()) {
 		void *prealloc = sbrk(PREALLOC_SIZE);
+
 		if (prealloc != (void *)-1) {
 			heap_start = (struct block_meta *)prealloc;
 
@@ -139,6 +140,7 @@ void *os_malloc(size_t size)
 		return NULL;
 
 	size_t aligned_size = align(size);
+
 	coalesce(heap_start);
 
 	struct block_meta *block = find_fit(aligned_size);
@@ -175,6 +177,7 @@ void *os_malloc(size_t size)
 
 	if (last_block != NULL && last_block->status == STATUS_FREE) {
 		size_t size_needed = aligned_size - last_block->size;
+
 		if (size_needed > 0) {
 			if (sbrk(size_needed) == (void *)-1)
 				return NULL;
@@ -263,6 +266,7 @@ struct block_meta *coalesce_block(struct block_meta *block, size_t aligned_size)
 void *realloc_block(void *ptr, struct block_meta *block, size_t size)
 {
 	void *new_ptr = os_malloc(size);
+	
 	if (new_ptr == NULL)
 		return NULL;
 
@@ -305,7 +309,7 @@ void *os_realloc(void *ptr, size_t size)
 	}
 
 	struct block_meta *block_expanded = coalesce_block(block, aligned_size);
-	
+
 	if (block_expanded != NULL)
 		return ptr;
 
