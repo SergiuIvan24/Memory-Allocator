@@ -104,6 +104,7 @@ void split_block(struct block_meta *block, size_t size)
 {
 	if (block->size > align(size) + sizeof(struct block_meta)) {
 		struct block_meta *new_block = (struct block_meta *)((char *)block + sizeof(struct block_meta) + align(size));
+
 		new_block->size = block->size - align(size) - sizeof(struct block_meta);
 		new_block->status = STATUS_FREE;
 		new_block->prev = block;
@@ -123,6 +124,7 @@ void initialize_heap(void)
 		void *prealloc = sbrk(PREALLOC_SIZE);
 		if (prealloc != (void *)-1) {
 			heap_start = (struct block_meta *)prealloc;
+
 			heap_start->size = PREALLOC_SIZE - sizeof(struct block_meta);
 			heap_start->status = STATUS_FREE;
 			heap_start->prev = NULL;
@@ -140,6 +142,7 @@ void *os_malloc(size_t size)
 	coalesce(heap_start);
 
 	struct block_meta *block = find_fit(aligned_size);
+
 	if (block != NULL) {
 		if (block->size > align(size) + sizeof(struct block_meta))
 			split_block(block, aligned_size);
@@ -169,6 +172,7 @@ void *os_malloc(size_t size)
 	}
 
 	struct block_meta *last_block = get_last_block();
+
 	if (last_block != NULL && last_block->status == STATUS_FREE) {
 		size_t size_needed = aligned_size - last_block->size;
 		if (size_needed > 0) {
@@ -194,6 +198,7 @@ void os_free(void *ptr)
 		return;
 
 	struct block_meta *block = (struct block_meta *)((char *)ptr - META_BLOCK_SIZE);
+
 	if (block->status == STATUS_MAPPED) {
 		munmap(block, block->size + sizeof(struct block_meta));
 	} else if (block->status == STATUS_ALLOC) {
@@ -208,7 +213,9 @@ void *os_calloc(size_t nmemb, size_t size)
 		return NULL;
 
 	size_t total_size = nmemb * size;
+
 	void *ptr = os_malloc(total_size);
+
 	if (ptr == NULL)
 		return NULL;
 
@@ -219,6 +226,7 @@ void *os_calloc(size_t nmemb, size_t size)
 struct block_meta *extend_last(struct block_meta *block, size_t aligned_size)
 {
 	size_t size = aligned_size - block->size;
+
 	if (sbrk(size) != (void *)-1)
 		block->size += size;
 
@@ -259,6 +267,7 @@ void *realloc_block(void *ptr, struct block_meta *block, size_t size)
 		return NULL;
 
 	size_t copy_size = (block->size >= size) ? size : block->size;
+
 	char *src = (char *)ptr;
 	char *dest = (char *)new_ptr;
 
@@ -280,6 +289,7 @@ void *os_realloc(void *ptr, size_t size)
 	}
 
 	struct block_meta *block = (struct block_meta *)((char *)ptr - META_BLOCK_SIZE);
+
 	if (block->status == STATUS_FREE)
 		return NULL;
 
@@ -295,6 +305,7 @@ void *os_realloc(void *ptr, size_t size)
 	}
 
 	struct block_meta *block_expanded = coalesce_block(block, aligned_size);
+	
 	if (block_expanded != NULL)
 		return ptr;
 
