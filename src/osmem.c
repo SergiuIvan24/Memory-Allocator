@@ -266,7 +266,7 @@ struct block_meta *coalesce_block(struct block_meta *block, size_t aligned_size)
 void *realloc_block(void *ptr, struct block_meta *block, size_t size)
 {
 	void *new_ptr = os_malloc(size);
-	
+
 	if (new_ptr == NULL)
 		return NULL;
 
